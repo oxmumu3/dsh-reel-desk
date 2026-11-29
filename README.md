@@ -40,7 +40,7 @@
 
 ## 开源协议与 Remotion 商业授权提醒
 
-- 本插件源码基于 [MIT License](./LICENSE) 开源。
+- 本插件源码基于 [MIT License](./LICENSE) 开源，第三方运行时声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 - 首次导出下载的 `remotion` / `@remotion/bundler` / `@remotion/renderer` 受 **Remotion License** 约束：
   - **个人开发者及 3 人以内团队**：免费使用。
   - **4 人及以上的公司或商业组织**：需前往 [remotion.dev/license](https://www.remotion.dev/docs/license/faq) 购买商业授权。

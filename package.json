@@ -33,6 +33,7 @@
     "shared/",
     "cordis.patch.yml",
     "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
     "README.md"
   ],
   "scripts": {
