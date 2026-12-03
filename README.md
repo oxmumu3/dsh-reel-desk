@@ -1,5 +1,16 @@
 # 制片台 (`@oxmumu3/dsh-reel-desk`)
 
+[![GitHub stars](https://img.shields.io/github/stars/oxmumu3/dsh-reel-desk?style=flat-square&color=eab308)](https://github.com/oxmumu3/dsh-reel-desk/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+![macOS](https://img.shields.io/badge/macOS-DSH%200.2.x-111?style=flat-square)
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="verification/shots/01-host-1440-light.png" alt="DSH 制片台浅色界面" width="100%"><br><sub>浅色 · 实时帧舞台与单镜微调</sub></td>
+    <td align="center" width="50%"><img src="verification/shots/03-host-1440-dark.png" alt="DSH 制片台深色界面" width="100%"><br><sub>深色 · 双色自适应与时间条</sub></td>
+  </tr>
+</table>
+
 给 DeepSeek Harness (`0.2.2-rc.1 || 0.2.2-rc.2 || 0.2.2-rc.3`) 用的产品发布片与科普短片工作台（Flow v3）。说一句想给哪个项目做片子，模型读完工作区先替你排好分镜单并在对话里直接摆出真实画面；你在面板里边看边改字、贴截图、拖取景、就地让模型写三个改法，满意后再导出 1080p MP4 或 README 用 GIF。
 
 ## 核心动线
@@ -44,3 +55,25 @@
 - 首次导出下载的 `remotion` / `@remotion/bundler` / `@remotion/renderer` 受 **Remotion License** 约束：
   - **个人开发者及 3 人以内团队**：免费使用。
   - **4 人及以上的公司或商业组织**：需前往 [remotion.dev/license](https://www.remotion.dev/docs/license/faq) 购买商业授权。
+
+---
+
+## 更新日志、问题反馈与支持
+
+- **更新日志与安装包**：查看 [GitHub Releases](https://github.com/oxmumu3/dsh-reel-desk/releases)
+- **问题排查与功能建议**：欢迎附环境版本与最小复现到 [GitHub Issues](https://github.com/oxmumu3/dsh-reel-desk/issues) 留言
+- **收藏关注**：如果这个项目帮到了你，欢迎点右上角 **Star** 收藏，方便后续追踪更新
+
+## oxmumu3 · DSH 生态开源矩阵
+
+| 项目 | 定位 | 核心能力 |
+| :--- | :--- | :--- |
+| **DSH Dot（桌面 + 手机桥）** | [`oxmumu3/dsh-project-companion`](https://github.com/oxmumu3/dsh-project-companion) | 私人参谋与项目助手：今天首屏、原生会话推进、微信/iOS/Android 全端同步 |
+| **发现好插件** | [`oxmumu3/dsh-plugin-finder`](https://github.com/oxmumu3/dsh-plugin-finder) | 按任务目标拼装 14,000+ 社区插件，缺口自动带避坑经验进创造模式补齐 |
+| **Dot 记忆总线** | [`oxmumu3/dot-memory`](https://github.com/oxmumu3/dot-memory) | 跨 6 端本机 Agent（Claude/Codex/Antigravity/DSH 等）共享 4KB 活体记忆与实体 Wiki |
+| **乐乐家庭助手** | [`oxmumu3/dsh-family-assistant`](https://github.com/oxmumu3/dsh-family-assistant) | 让爸妈在微信里各自拥有专属助手，统一工作台看顾提醒与每日简报 |
+| **AI 分身工作台** | [`oxmumu3/ai-twin-starter`](https://github.com/oxmumu3/ai-twin-starter) | 把本机项目与经验提炼成可控数字分身，支持网页扫码体验与敏感越权拦截 |
+| **顺带私教** | [`oxmumu3/dsh-incidental-learn`](https://github.com/oxmumu3/dsh-incidental-learn) | 平时干活不打断，只在关键决策点顺手沉淀可复盘的经验手账 |
+| **iPhone 系统能力 MCP** | [`oxmumu3/dot-iphone-mcp`](https://github.com/oxmumu3/dot-iphone-mcp) | 零中心服务器让电脑 AI Agent 直连 iPhone 日历/提醒/健康/捷径与灵动岛审批 |
+| **DSH 插件避坑经验库** | [`oxmumu3/dsh-plugin-lessons`](https://github.com/oxmumu3/dsh-plugin-lessons) | 公开可核对的 DeepSeek Harness 插件踩坑记录与最佳实践速查库 |
+| **DSH 生态精选与客观雷达** | [`oxmumu3/dsh-ecosystem-feed`](https://github.com/oxmumu3/dsh-ecosystem-feed) | 每日自动刷新的 DeepSeek Harness 生态快照与社区精选公共信源 |
