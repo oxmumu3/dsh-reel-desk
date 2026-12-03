@@ -6,8 +6,8 @@
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="verification/shots/01-host-1440-light.png" alt="DSH 制片台浅色界面" width="100%"><br><sub>浅色 · 实时帧舞台与单镜微调</sub></td>
-    <td align="center" width="50%"><img src="verification/shots/03-host-1440-dark.png" alt="DSH 制片台深色界面" width="100%"><br><sub>深色 · 双色自适应与时间条</sub></td>
+    <td align="center" width="50%"><img src="https://raw.githubusercontent.com/oxmumu3/dsh-reel-desk/main/.github/images/host-light.png" alt="DSH 制片台浅色界面" width="100%"><br><sub>浅色 · 实时帧舞台与单镜微调</sub></td>
+    <td align="center" width="50%"><img src="https://raw.githubusercontent.com/oxmumu3/dsh-reel-desk/main/.github/images/host-dark.png" alt="DSH 制片台深色界面" width="100%"><br><sub>深色 · 双色自适应与时间条</sub></td>
   </tr>
 </table>
 
