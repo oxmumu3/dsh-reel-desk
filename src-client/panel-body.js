@@ -314,7 +314,7 @@
       '.rd-brief .go{margin-left:auto}',
       '.rd-wait{display:none;align-items:center;gap:10px 14px;flex-wrap:wrap;padding:11px 14px;border-radius:14px;background:var(--rd-ai);border:1px solid var(--rd-ai-line)}',
       '.rd-wait.show{display:flex}',
-      '.rd-wait p{flex:1;min-width:220px}',
+      '.rd-wait p{flex:1;min-width:min(220px,100%);overflow-wrap:anywhere}',
       '.rd-wait p span{display:block;color:var(--rd-ink2);font-size:12.5px}',
       '.rd-samples h3{font-size:12.5px;font-weight:500;color:var(--rd-ink2);margin-bottom:10px}',
       '.rd-sgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}',
@@ -558,42 +558,62 @@
       return binding && binding.ctx && binding.ctx.get && binding.ctx.get('conversation', false)
     }
 
-    async function createSessionAndPrefill(hostCtx, targetWorkspaceId, promptText, whenDraftExists) {
-      var sessions = getHostService(hostCtx, 'sessions', false)
-      var uiWorkspace = getHostService(hostCtx, 'uiWorkspace', false)
-      var layout = getHostService(hostCtx, 'layout', false)
-      if (!sessions || !uiWorkspace || !layout) return null
-
-      var created = null
-      if (typeof sessions.create === 'function') {
-        created = await sessions.create(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {})
-      } else if (typeof uiWorkspace.startSession === 'function') {
-        created = await uiWorkspace.startSession(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {})
-      } else if (targetWorkspaceId && typeof uiWorkspace.connectWorkspace === 'function') {
-        created = await uiWorkspace.connectWorkspace(targetWorkspaceId)
+    async function openExistingSessionOnly(hostCtx, sessionId, onFeedback) {
+      try {
+        var ws = getHostService(hostCtx, 'uiWorkspace', false)
+        var layout = getHostService(hostCtx, 'layout', false)
+        if (!sessionId || !ws || typeof ws.openSession !== 'function' || !layout || typeof layout.selectPanel !== 'function') {
+          throw new Error('Session navigation unavailable')
+        }
+        if (await ws.openSession(sessionId) === false) throw new Error('Session unavailable')
+        await layout.selectPanel(null)
+        return true
+      } catch (_err) {
+        if (onFeedback) onFeedback('未能打开原对话。说明已保留，请重试。')
+        return false
       }
-      var sid = extractCreatedSessionId(created)
-      if (!sid || typeof sessions.retain !== 'function') return null
+    }
 
+    // A draft acknowledgement never indicates submission or execution.
+    async function prefillFilmDraft(hostCtx, sid, prompt, policy, onApplied, onFeedback) {
+      var sessions = getHostService(hostCtx, 'sessions', false)
       var ref = sessions.retain(sid, { source: 'controllerOperation' })
       try {
         await ref.ready
         var conv = getConversationService(hostCtx, ref.binding)
-        if (conv && conv.input && typeof conv.input.requestDraftInitialization === 'function') {
-          conv.input.requestDraftInitialization(ref.binding, {
-            prompt: promptText,
-            whenDraftExists: whenDraftExists || 'replace',
-          })
+        if (!conv || !conv.input || typeof conv.input.requestDraftInitialization !== 'function') return false
+        if (policy === 'append' && ref.binding.ctx && typeof conv.input.for === 'function') {
+          var input = conv.input.for(ref.binding.ctx)
+          var draft = input && input.state && input.state.getSnapshot().draft
+          if (typeof draft === 'string' && draft.endsWith(prompt)) {
+            return await openExistingSessionOnly(hostCtx, sid, onFeedback)
+          }
         }
-        if (typeof uiWorkspace.openSession === 'function') {
-          await uiWorkspace.openSession(sid)
-        }
-        layout.selectPanel(null)
-        return sid
+        var result = await conv.input.requestDraftInitialization(ref.binding, {
+          prompt: prompt,
+          whenDraftExists: policy,
+        })
+        if (result !== 'applied') return false
+        if (onApplied) await onApplied(sid)
+        return await openExistingSessionOnly(hostCtx, sid, onFeedback)
       } finally {
         if (ref && typeof ref.release === 'function') ref.release()
         else if (ref && typeof ref.dispose === 'function') ref.dispose()
       }
+    }
+
+    async function createSessionAndPrefill(hostCtx, targetWorkspaceId, promptText, onApplied, onFeedback) {
+      var sessions = getHostService(hostCtx, 'sessions', false)
+      var ws = getHostService(hostCtx, 'uiWorkspace', false)
+      var layout = getHostService(hostCtx, 'layout', false)
+      if (!sessions || typeof sessions.retain !== 'function' || !ws || typeof ws.openSession !== 'function'
+        || !layout || typeof layout.selectPanel !== 'function') return null
+      var options = targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}
+      var created = typeof sessions.create === 'function' ? await sessions.create(options)
+        : typeof ws.startSession === 'function' ? await ws.startSession(options) : null
+      var sid = extractCreatedSessionId(created)
+      if (!sid) return null
+      return await prefillFilmDraft(hostCtx, sid, promptText, 'keep', onApplied, onFeedback) ? sid : null
     }
 
     async function handoffNewFilmToHost(hostCtx, opts, onFeedback) {
@@ -602,103 +622,49 @@
         wsInfo.items.find(function (w) { return w.workspaceId === wsInfo.activeWorkspaceId }) ||
         wsInfo.items[0] || null
       var wsId = opts.workspaceId || (targetWs && targetWs.workspaceId) || null
-
+      var saved = false
       try {
-        var sid = await createSessionAndPrefill(hostCtx, wsId, opts.prompt, 'replace')
+        var sid = await createSessionAndPrefill(hostCtx, wsId, opts.prompt, async function (id) {
+          var data = await apiPost({
+            action: 'note_handoff', sessionId: id, workspaceId: wsId,
+            brief: opts.brief, aspect: opts.aspect, targetDurationSec: Number(opts.targetDurationSec) || 15,
+          })
+          saved = true
+          if (opts.onSaved && data.snapshot) opts.onSaved(data.snapshot)
+        }, onFeedback)
         if (sid) {
-          await apiPost({
-            action: 'note_handoff',
-            sessionId: sid,
-            workspaceId: wsId,
-            brief: opts.brief,
-            aspect: opts.aspect,
-            targetDurationSec: Number(opts.targetDurationSec) || 15,
-          }).catch(function () {})
-          if (onFeedback) onFeedback('已打开原生对话并填好说明，按发送即可交给 DeepSeek')
+          if (onFeedback) onFeedback('分镜说明已填入草稿，请在对话里确认并发送。')
           return sid
         }
       } catch (_err) {
-        // Fallback below
+        // Leave the brief and navigation in place. Never silently copy or submit it.
       }
-
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(opts.prompt)
-        }
-      } catch (_e2) {}
-      var layout = getHostService(hostCtx, 'layout', false)
-      if (layout && typeof layout.selectPanel === 'function') {
-        try { layout.selectPanel(null) } catch (_e3) {}
-      }
-      if (onFeedback) onFeedback('已复制排片说明并切回对话页，粘贴发送即可')
+      if (!saved && onFeedback) onFeedback('未能准备好对话草稿。说明已保留，请重试。')
       return null
     }
 
     async function reopenOrHandoffFilmSession(hostCtx, opts, onFeedback) {
-      var sessions = getHostService(hostCtx, 'sessions', false)
-      var uiWorkspace = getHostService(hostCtx, 'uiWorkspace', false)
-      var layout = getHostService(hostCtx, 'layout', false)
-      var originSessionId = opts.sessionId || null
-
-      if (originSessionId && sessions && uiWorkspace && layout) {
-        var listSnap = sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot()
-        var sessionStillExists = Boolean(listSnap && listSnap.byId && listSnap.byId[originSessionId])
-        if (sessionStillExists && typeof sessions.retain === 'function') {
-          var ref = sessions.retain(originSessionId, { source: 'controllerOperation' })
-          try {
-            await ref.ready
-            var conv = getConversationService(hostCtx, ref.binding)
-            if (conv && conv.input && typeof conv.input.requestDraftInitialization === 'function') {
-              conv.input.requestDraftInitialization(ref.binding, {
-                prompt: opts.prompt,
-                whenDraftExists: 'append',
-              })
-            }
-            if (typeof uiWorkspace.openSession === 'function') {
-              await uiWorkspace.openSession(originSessionId)
-            }
-            layout.selectPanel(null)
-            if (onFeedback) onFeedback('已回到排这条片的对话，看一眼按发送即可')
-            return { reopened: true, sessionId: originSessionId }
-          } catch (_err) {
-            // Fall through to creating a new session
-          } finally {
-            if (ref && typeof ref.release === 'function') ref.release()
-            else if (ref && typeof ref.dispose === 'function') ref.dispose()
+      var sid = opts.sessionId || null
+      try {
+        if (sid) {
+          // A missing list entry may only mean that the session list has not loaded yet.
+          if (await prefillFilmDraft(hostCtx, sid, opts.prompt, 'append', null, onFeedback)) {
+            if (onFeedback) onFeedback('修改要求已填入原对话草稿，请确认并发送。')
+            return { reopened: true, sessionId: sid }
+          }
+        } else {
+          var prompt = '（接着上次排好的片子 id="' + opts.projectId + '"《' + opts.projectTitle + '》继续调整）\n' + opts.prompt
+          var newSid = await createSessionAndPrefill(hostCtx, opts.workspaceId, prompt, null, onFeedback)
+          if (newSid) {
+            if (onFeedback) onFeedback('修改要求已填入对话草稿，请确认并发送。')
+            return { reopened: false, sessionId: newSid }
           }
         }
+      } catch (_err) {
+        // A failed open is not permission to create another session.
       }
-
-      var wsInfo = listHostWorkspaces(hostCtx, opts.serverWorkspaces)
-      var targetWs = wsInfo.items.find(function (w) { return w.workspaceId === opts.workspaceId }) ||
-        wsInfo.items.find(function (w) { return w.workspaceId === wsInfo.activeWorkspaceId }) ||
-        wsInfo.items[0] || null
-      var fallbackPrompt = '（接着上次排好的片子 id="' + opts.projectId + '"《' + opts.projectTitle + '》继续调整）\n' + opts.prompt
-      var newSid = await createSessionAndPrefill(hostCtx, targetWs && targetWs.workspaceId, fallbackPrompt, 'append')
-      if (newSid) {
-        if (onFeedback) {
-          onFeedback(originSessionId ? '原对话已不在，已新开一条对话并带上这条片的信息' : '已打开对话并填好重排要求')
-        }
-        return { reopened: false, sessionId: newSid }
-      }
-      if (onFeedback) onFeedback('未能打开对话，请手动切到对话页')
+      if (onFeedback) onFeedback('未能打开对话草稿。修改要求已保留，请重试。')
       return { reopened: false, sessionId: null }
-    }
-
-    async function openExistingSessionOnly(hostCtx, sessionId, onFeedback) {
-      var sessions = getHostService(hostCtx, 'sessions', false)
-      var uiWorkspace = getHostService(hostCtx, 'uiWorkspace', false)
-      var layout = getHostService(hostCtx, 'layout', false)
-      if (sessionId && sessions && uiWorkspace && layout) {
-        var listSnap = sessions.list && sessions.list.getSnapshot && sessions.list.getSnapshot()
-        if (listSnap && listSnap.byId && listSnap.byId[sessionId]) {
-          await uiWorkspace.openSession(sessionId)
-          layout.selectPanel(null)
-          return true
-        }
-      }
-      if (onFeedback) onFeedback('原对话已被删除或不存在')
-      return false
     }
 
     async function openPanelToProject(hostCtx, projectId) {
@@ -1154,6 +1120,7 @@
           sugError: '',
           askFilmBrief: '',
           newBrief: '',
+          preparingDraft: false,
           newAspect: '16:9',
           newDurPreset: '15',
           selectedWorkspaceId: null,
@@ -1167,6 +1134,7 @@
         var state = _s[0]
         var setState = _s[1]
 
+        var preparingDraft = React.useRef(false)
         var stateRef = React.useRef(state)
         stateRef.current = state
 
@@ -1378,7 +1346,10 @@
           var hasProjects = Boolean(snap && snap.projects && snap.projects.length > 0)
           var marks = syncLoadedRevs(snap, !resetFrame)
           var nextPage = !hasProjects ? 'new' : (resetFrame ? 'edit' : stateRef.current.page)
-          if (hasProjects && stateRef.current.page === 'new' && stateRef.current.snapshot && stateRef.current.snapshot.projects.length === 0) {
+          if (snap && snap.pendingHandoff && !stateRef.current.snapshot) nextPage = 'new'
+          if (hasProjects && !snap.pendingHandoff && stateRef.current.page === 'new' && stateRef.current.snapshot &&
+              (stateRef.current.snapshot.projects.length === 0 || (stateRef.current.snapshot.pendingHandoff &&
+              snap.activeProject && snap.activeProject.origin && snap.activeProject.origin.sessionId === stateRef.current.snapshot.pendingHandoff.sessionId))) {
             // Auto-land on newly created film when pendingHandoff finishes!
             nextPage = 'edit'
           }
@@ -1487,8 +1458,8 @@
             var sinceVer = proj ? proj.version : 0
             try {
               var d = await apiGet({
-                project: proj ? proj.id : undefined,
-                sinceVersion: sinceVer,
+                project: proj && !(cur.snapshot && cur.snapshot.pendingHandoff) ? proj.id : undefined,
+                sinceVersion: cur.snapshot && cur.snapshot.pendingHandoff ? undefined : sinceVer,
               })
               if (d.unchanged) {
                 patchState({
@@ -3276,7 +3247,7 @@
                     type: 'button',
                     className: 'rd-btn line sm',
                     onClick: function () { openExistingSessionOnly(hostCtx, sid, showToast) },
-                  }, '回到那条对话')
+                  }, '回原对话查看或发送')
                 : null,
               h('button', {
                 type: 'button',
@@ -3330,7 +3301,7 @@
                   type: 'button',
                   className: 'rd-btn line sm',
                   onClick: function () { openExistingSessionOnly(hostCtx, sid, showToast) },
-                }, '回到那条对话')
+                }, '回原对话查看或发送')
               : null,
             h('button', {
               type: 'button',
@@ -4972,29 +4943,32 @@
                 ? h('div', { className: 'rd-wait show', id: 'wait', role: 'status' },
                     DsBadge(React),
                     h('p', null,
-                      h('b', null, '已经交给 DeepSeek，它在对话里排分镜'),
-                      h('span', null, '「' + (pendingHandoff.brief || '') + '」　排好后会出现在这里，不用守着。'),
+                      h('b', null, pendingHandoff.stage === 'draft' ? '分镜说明已填入对话草稿' : '分镜说明已保留'),
+                      h('span', null, '「' + (pendingHandoff.brief || '').slice(0, 56) + ((pendingHandoff.brief || '').length > 56 ? '…' : '') + '」　发送状态以原对话为准。已发送就不用再发，分镜保存后会显示在这里。'),
                     ),
                     pendingHandoff.sessionId
                       ? h('button', {
                           type: 'button',
                           className: 'rd-btn line sm',
                           onClick: function () { openExistingSessionOnly(hostCtx, pendingHandoff.sessionId, showToast) },
-                        }, '回到那条对话')
+                        }, '回原对话查看或发送')
                       : null,
                     h('button', {
                       type: 'button',
                       className: 'rd-btn quiet sm',
                       onClick: function () {
-                        apiPost({ action: 'clear_handoff' }).then(function (d) {
-                          patchState({ snapshot: d.snapshot })
-                        }).catch(function () {})
+                        apiPost({ action: 'clear_handoff', sessionId: pendingHandoff.sessionId }).then(function (d) {
+                          patchState({ snapshot: d.snapshot, newBrief: pendingHandoff.brief || '',
+                            newAspect: pendingHandoff.aspect || state.newAspect,
+                            newDurPreset: String(pendingHandoff.targetDurationSec || state.newDurPreset),
+                            selectedWorkspaceId: pendingHandoff.workspaceId || state.selectedWorkspaceId })
+                        }).catch(function () { showToast('未能取回说明，请重试。') })
                       },
-                    }, '不等了'),
+                    }, '取回说明另开新片'),
                   )
                 : h('div', { className: 'rd-wait', id: 'wait', role: 'status' }),
 
-              h('div', { className: 'rd-brief' },
+              !pendingHandoff && h('div', { className: 'rd-brief' },
                 h('textarea', {
                   id: 'brief',
                   placeholder: '例如：给 Dot 做一条 15 秒的发布片，重点讲「资料一变它就替你看一遍」，结尾引导去插件页安装。',
@@ -5068,7 +5042,11 @@
                     type: 'button',
                     className: 'rd-btn pri go',
                     id: 'btnGo',
-                    onClick: function () {
+                    disabled: state.preparingDraft,
+                    onClick: async function () {
+                      if (preparingDraft.current) return
+                      preparingDraft.current = true
+                      patchState({ preparingDraft: true })
                       var brief = (state.newBrief || '').trim() || '给当前工作区的项目做一条结构清晰的产品发布短片，重点展示真实功能与使用场景。'
                       var aspText = state.newAspect === '9:16' ? '竖屏 9:16 (1080×1920)' : '横屏 16:9 (1920×1080)'
                       var prompt = [
@@ -5077,7 +5055,8 @@
                         '- 画幅规格：' + aspText + '，总时长控制在 ' + state.newDurPreset + ' 秒左右。',
                         '- 请先调 reel_list 查看 8 种镜头样式，再先读当前工作区里的真实说明或截图（若有合适界面截图可调 reel_add_asset 导入），最后调用 reel_save_storyboard 保存分镜单。仓库里没有的统计数字不要硬编。',
                       ].join('\n')
-                      handoffNewFilmToHost(hostCtx, {
+                      await handoffNewFilmToHost(hostCtx, {
+                        onSaved: function (snapshot) { patchState({ snapshot: snapshot }) },
                         workspaceId: currentWs && currentWs.workspaceId,
                         brief: brief,
                         aspect: state.newAspect,
@@ -5085,14 +5064,17 @@
                         prompt: prompt,
                         serverWorkspaces: state.serverWorkspaces,
                         hookWorkspaces: hookWorkspaceItems,
-                      }, showToast)
+                      }, showToast).finally(function () {
+                        preparingDraft.current = false
+                        patchState({ preparingDraft: false })
+                      })
                     },
-                  }, '交给 DeepSeek 排分镜'),
+                  }, state.preparingDraft ? '正在准备草稿…' : '去对话确认分镜说明'),
                 ),
               ),
 
-              h('p', { className: 'rd-note' },
-                '会打开一条原生对话并带上这段话。它要读你的工作区才排得准，所以这一步在对话里做；排好后对话里会出现这条片的画面，点一下回到这里。不会覆盖已有的片子。　',
+              !pendingHandoff && h('p', { className: 'rd-note' },
+                '新对话会预填说明。按发送后，DeepSeek 才会开始排分镜。完成后点片子卡回到这里。　',
                 h('button', {
                   type: 'button',
                   className: 'rd-link',

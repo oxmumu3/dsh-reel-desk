@@ -1003,3 +1003,82 @@ test('Reel Desk client panel uses official workspace.picker in RC3, picks newly 
   const guardedUpdated = findNodes(guarded.tree, n => n.type === 'button' && n.props.id === 'btnWsPicker')[0]
   assert.match(nodeText(guardedUpdated), /读这个工作区：勾子新增/)
 })
+
+test('native draft is not a submission and only its originating session may claim it', async t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reel-draft-'))
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }))
+  const store = createReelStore({ rootDir })
+  store.ensureInitialized()
+  const src = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const helpers = src.slice(src.indexOf('function getHostService('), src.indexOf('async function openPanelToProject('))
+  const { handoffNewFilmToHost, openExistingSessionOnly, reopenOrHandoffFilmSession } = new Function('apiPost', helpers +
+    '; return {handoffNewFilmToHost, openExistingSessionOnly, reopenOrHandoffFilmSession}')(async body => {
+    assert.equal(body.action, 'note_handoff')
+    return store.noteHandoff(body)
+  })
+  let opened, created = 0, submitted = 0, prefilled = 0, feedback, hidden = 0, mode = 'applied', fail = false
+  const host = {
+    sessions: {
+      create() { created++; return 'film-a' },
+      retain: () => ({ binding: {}, ready: Promise.resolve(), release() {} }),
+    },
+    uiWorkspace: { openSession(id) { if (fail) return Promise.reject(new Error('gone')); opened = id } },
+    layout: { selectPanel() { hidden++ } },
+    conversation: {
+      input: { requestDraftInitialization(binding, payload) {
+        assert.equal(payload.prompt, '排片说明')
+        assert.notEqual(payload.whenDraftExists, 'replace')
+        prefilled++
+        return mode
+      } },
+      submit() { submitted++ }
+    },
+  }
+  const brief = '重要镜头'.repeat(90)
+  const opts = { brief, workspaceId: 'synthetic', prompt: '排片说明', aspect: '9:16', targetDurationSec: 30 }
+  const show = text => { feedback = text }
+  for (const rejected of ['blocked', 'preserved', undefined]) {
+    mode = rejected
+    assert.equal(await handoffNewFilmToHost(host, opts, show), null)
+    assert.equal(store.buildSnapshot().pendingHandoff, null)
+    assert.equal(hidden, 0)
+    assert.match(feedback, /未能|没有/)
+  }
+  mode = 'applied'
+  assert.equal(await handoffNewFilmToHost(host, opts, show), 'film-a')
+  assert.equal(opened, 'film-a')
+  assert.equal(submitted, 0)
+  assert.match(feedback, /草稿.*发送/)
+  assert.doesNotMatch(src, /已经交给 DeepSeek，它在对话里排分镜/)
+  assert.match(src, /发送状态以原对话为准/)
+  const saved = store.buildSnapshot().pendingHandoff
+  assert.equal(saved.sessionId, 'film-a')
+  assert.equal(saved.brief, brief)
+  assert.equal(saved.aspect, '9:16')
+  assert.equal(saved.targetDurationSec, 30)
+  const before = { created, prefilled, submitted }
+  fail = true
+  assert.equal(await openExistingSessionOnly(host, saved.sessionId, show), false)
+  assert.match(feedback, /重试/)
+  assert.equal(hidden, 1)
+  assert.deepEqual({created, prefilled, submitted}, before)
+  fail = false
+  assert.equal(await openExistingSessionOnly(host, saved.sessionId, show), true)
+  assert.deepEqual({created, prefilled, submitted}, before)
+  assert.equal(opened, 'film-a')
+  store.clearHandoff('film-b')
+  const film = { title: '演练影片', scenes: [
+    { id: 's1', kind: 'quote-kinetic', durationSec: 2.5, headline: '第一镜', lines: ['演练'] },
+  ] }
+  for (const sessionId of ['film-b', undefined]) {
+    store.saveStoryboard(film, { by: 'agent', sessionId })
+    assert.deepEqual(store.buildSnapshot().pendingHandoff, saved)
+  }
+  store.saveStoryboard(film, { by: 'agent', sessionId: 'film-a' })
+  assert.equal(store.buildSnapshot().pendingHandoff, null)
+  fail = true
+  const again = await reopenOrHandoffFilmSession(host, { ...opts, sessionId: 'film-a' }, show)
+  assert.equal(again.reopened, false)
+  assert.equal(created, before.created)
+  assert.equal(submitted, 0)
+})
