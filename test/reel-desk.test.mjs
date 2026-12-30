@@ -1082,3 +1082,25 @@ test('native draft is not a submission and only its originating session may clai
   assert.equal(created, before.created)
   assert.equal(submitted, 0)
 })
+
+test('0.4 only resolves the selected live main directory. An old session or remote host grants nothing',async t=>{
+  const {resolveHostWorkspaces,resolveServerAllowedRoots}=await import('../lib/routes.js')
+  const {extractAgentExecutionContext}=await import('../lib/tools.js')
+  const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'reel-v3-')))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const ws={id:'w',title:'Example',defaultEnvironmentId:'e',path:'/old'}
+  let active=dir, remote, revision='1'
+  const env={id:'e',resources:[{kind:'dir',path:dir}],get updatedAt(){return revision}}
+  const registry={list:()=>[ws],environments:{require:()=>env,mainDirectory:()=>active}}
+  const ctx={get:k=>k==='workspaceRegistry'?registry:k==='workingDirectory'?{get:()=>active,host:()=>remote}:undefined}
+  const row=resolveHostWorkspaces(ctx)[0]
+  assert.equal(row.path,dir)
+  assert.deepEqual(resolveServerAllowedRoots(ctx,'w',row.revision).allowedRoots,[dir])
+  revision='2'
+  assert.deepEqual(resolveServerAllowedRoots(ctx,'w',row.revision).allowedRoots,[])
+  const exec={agent:{session:{id:'s',header:{cwd:dir}}}}
+  const roots=()=>extractAgentExecutionContext(exec,null,ctx).allowedRoots
+  assert.deepEqual(roots(),[dir]); remote={id:'remote'};assert.deepEqual(roots(),[])
+  remote=undefined;active='/moved';assert.deepEqual(roots(),[]);assert.deepEqual(resolveHostWorkspaces(ctx),[])
+  active=dir;env.resources.push({kind:'dir',path:'/secondary'});assert.deepEqual(resolveHostWorkspaces(ctx),[])
+})

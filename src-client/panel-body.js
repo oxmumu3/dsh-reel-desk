@@ -1378,6 +1378,8 @@
             frame: nextFrame,
             cellMarks: marks,
             selectedWorkspaceId: wsId,
+            showWsAssetInput: !resetFrame && stateRef.current.showWsAssetInput &&
+              stateRef.current.snapshot.activeProjectId === snap.activeProjectId,
             rawTextDrafts: resetFrame ? {} : stateRef.current.rawTextDrafts,
           })
         }
@@ -2313,19 +2315,39 @@
           })
         }
 
+        async function openAssetSource(proj) {
+          try {
+            var data = await apiGet({ project: proj.id })
+            if (stateRef.current.snapshot.activeProject.id !== proj.id) return
+            var rows = data.workspaces || []
+            if (!rows.length) {
+              showToast('没有可用的单目录工作区，请选本地图片或直接粘贴')
+              return
+            }
+            var origin = proj.origin && proj.origin.workspaceId
+            var preferred = rows.find(function (row) { return row.id === origin })
+            patchState({ inspTab: 'scene', showWsAssetInput: true, wsAssetPath: '',
+              assetSources: rows, assetSource: preferred || null })
+          } catch (e) { showToast(e.message || '请重新选择工作区') }
+        }
+
         async function handleImportWorkspacePath(projId, curSc, curIdx) {
+          var source = stateRef.current.assetSource
+          if (!source) return showToast('请选择图片所在工作区')
           var rel = String(stateRef.current.wsAssetPath || '').trim()
           if (!rel) {
             showToast('请填写当前工作区内的图片相对路径（例如 docs/shot.png）')
             return
           }
           await flushPendingSave()
+          if (stateRef.current.snapshot.activeProjectId !== projId) return
           try {
             var added = await apiPost({
               action: 'add_asset',
               id: projId,
               path: rel,
-              workspaceId: stateRef.current.selectedWorkspaceId || undefined,
+              workspaceId: source.id,
+              workspaceRevision: source.revision,
             })
             if (curSc && curSc.kind === 'screen-shot') {
               var patched = await apiPost({
@@ -2396,9 +2418,31 @@
                 }, '⌘V 粘贴', h('br'), '或选文件'),
               ),
               state.showWsAssetInput
-                ? h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+                ? h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+                    h('select', {
+                      className: 'rd-in', 'aria-label': '图片所在工作区',
+                      style: { flexBasis: '100%', minWidth: 0 },
+                      value: state.assetSource ? state.assetSource.id : '',
+                      title: state.assetSource && state.assetSource.path,
+                      onChange: function (e) {
+                        var id = e.target.value
+                        patchState({ assetSource: state.assetSources.find(function (row) { return row.id === id }) })
+                      },
+                    },
+                      h('option', { value: '', disabled: true }, '选择图片所在工作区'),
+                      state.assetSources.map(function (row) {
+                        var parts = row.path.split('/')
+                        var depth = 1
+                        while (depth < parts.length && state.assetSources.some(function (other) {
+                          return other !== row && other.path.endsWith('/' + parts.slice(-depth).join('/'))
+                        })) depth++
+                        return h('option', { key: row.id, value: row.id, title: row.path },
+                          row.name + ' · ' + parts.slice(-depth).join('/'))
+                      }),
+                    ),
                     h('input', {
                       className: 'rd-in',
+                      style: { flex: 1, minWidth: 0 },
                       placeholder: '工作区内图片路径，如 output/shot.png',
                       value: state.wsAssetPath,
                       onChange: function (e) { patchState({ wsAssetPath: e.target.value }) },
@@ -2412,6 +2456,7 @@
                     h('button', {
                       type: 'button',
                       className: 'rd-btn line sm',
+                      disabled: !state.assetSource,
                       onClick: function () { handleImportWorkspacePath(proj.id, sc, idx) },
                     }, '导入'),
                     h('button', {
@@ -2424,8 +2469,8 @@
                     type: 'button',
                     className: 'rd-link',
                     style: { alignSelf: 'flex-start' },
-                    onClick: function () { patchState({ showWsAssetInput: true }) },
-                  }, '或从当前工作区按路径导入…'),
+                    onClick: function () { openAssetSource(proj) },
+                  }, '或从工作区按路径导入…'),
             ), 'shot-assets'))
 
             if (sc.asset) {
@@ -4257,7 +4302,7 @@
                                               type: 'button',
                                               id: 'pick',
                                               onClick: function () {
-                                                patchState({ inspTab: 'scene', showWsAssetInput: true })
+                                                openAssetSource(proj)
                                               },
                                             }, '从工作区导入'),
                                           ),
